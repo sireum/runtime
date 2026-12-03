@@ -170,7 +170,7 @@ import Init._
       val javaHome = Os.javaHomeOpt(kind, Some(home)).get
       val javaVersion = vs.get("org.sireum.version.java").get
       val ISZ(nikJavaVersion, nikVersion) = ops.StringOps(vs.get("org.sireum.version.nik").get).split((c: C) => c == ',')
-      val nikFullVersion = ops.StringOps(s"$nikVersion-$nikJavaVersion").replaceAllLiterally("+", "%2B")
+      val nikFullVersion = ops.StringOps(s"jdk-$nikJavaVersion").replaceAllLiterally("+", "%2B")
       var isNik = useNik
       var javaUrl: String = ""
       kind match {
@@ -186,7 +186,7 @@ import Init._
         case Os.Kind.Win =>
           if (Os.isWinArm) {
             isNik = F
-            javaUrl = s"https://download.bell-sw.com/java/$javaVersion/bellsoft-jdk$nikVersion-windows-aarch64-full.zip"
+            javaUrl = s"https://download.bell-sw.com/java/$javaVersion/bellsoft-jdk$javaVersion-windows-aarch64-full.zip"
           } else {
             if (useNik) {
               javaUrl = s"https://github.com/bell-sw/LibericaNIK/releases/download/$nikFullVersion/bellsoft-liberica-vm-full-openjdk$nikJavaVersion-$nikVersion-windows-amd64.zip"
