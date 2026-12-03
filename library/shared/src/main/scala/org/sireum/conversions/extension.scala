@@ -1695,7 +1695,7 @@ object U32_Ext {
 
   @pure def toRawF32(n: U32): F32 = org.sireum.F32(_root_.java.lang.Float.intBitsToFloat(n.value))
 
-  @pure def toF32(n: U32): F32 = n.value.asInstanceOf[Float]
+  @pure def toF32(n: U32): F32 = (n.value & 0xFFFFFFFFL).toFloat
 
   @pure def toC(n: U32): C = org.sireum.C(n.value)
 }
@@ -2087,7 +2087,11 @@ object U64_Ext {
 
   @pure def toRawF64(n: U64): F64 = org.sireum.F64(_root_.java.lang.Double.longBitsToDouble(n.value))
 
-  @pure def toF64(n: U64): F64 = n.value.asInstanceOf[Double]
+  @pure def toF64(n: U64): F64 = {
+    val v = n.value
+    // unsigned: halve with the low bit kept as a sticky bit so the final * 2 does not round twice
+    if (v >= 0) v.toDouble else ((v >>> 1) | (v & 1L)).toDouble * 2.0
+  }
 }
 
 object F32_Ext {
