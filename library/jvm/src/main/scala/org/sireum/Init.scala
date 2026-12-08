@@ -1306,7 +1306,15 @@ import Init._
     }
 
     def installExtensions(codium: Os.Path, extensionsDir: Os.Path): String = {
-      val extDirArg: String = if (useDefaultExtDir) "" else s" --extensions-dir $extensionsDir"
+      // An explicit --extensions-dir is always passed on; otherwise the default directory is used when
+      // Sireum is installed under the user's home (or in CI).
+      // The commands are built as argument lists so that paths with spaces stay one argument; the returned
+      // string (for the launch message printed afterwards) quotes the directory for the shell.
+      val passExtDir: B = !useDefaultExtDir || extensionsDirOpt.nonEmpty
+      val extDirArgs: ISZ[String] = if (passExtDir) ISZ("--extensions-dir", extensionsDir.string) else ISZ()
+      val extDirArg: String = if (passExtDir) s" --extensions-dir \"$extensionsDir\"" else ""
+      @strictpure def install(ext: String): Os.Proc =
+        Os.proc(ISZ[String](codium.string, "--force") ++ extDirArgs ++ ISZ[String]("--install-extension", ext)).console
       val drop = cache / sireumExtDrop
       if (!drop.exists) {
         println("Downloading Sireum VSCode Extension ...")
@@ -1331,16 +1339,16 @@ import Init._
           addEnv = T
           extension = ops.StringOps(extension).substring(vscodePrefix.size, extension.size)
         }
-        var p = proc"$codium --force$extDirArg --install-extension $extension".console
+        var p = install(extension)
         if (addEnv) {
           p = p.env(envs)
         }
         p.runCheck()
         println()
       }
-      proc"$codium --force$extDirArg --install-extension $drop".env(envs).console.runCheck()
+      install(drop.string).env(envs).runCheck()
       println()
-      proc"$codium --force$extDirArg --install-extension $sysIdeDrop".env(envs).console.runCheck()
+      install(sysIdeDrop.string).env(envs).runCheck()
       println()
       val metalsPrefix = conversions.String.toCis("scalameta.metals-")
       for (p <- extensionsDir.list) {
@@ -1437,7 +1445,7 @@ import Init._
         if (useDefaultExtDir) {
           println(s"To launch CodeIVE: open $vscodium")
         } else {
-          println(s"To launch CodeIVE: $codium$extDirArg")
+          println(s"To launch CodeIVE: \"$codium\"$extDirArg")
         }
       }
     }
@@ -1495,7 +1503,7 @@ import Init._
         println()
         println(s"sudo chown root:root $sandbox; sudo chmod 4755 $sandbox")
         println()
-        println(s"After that, to launch CodeIVE: $codium$extDirArg")
+        println(s"After that, to launch CodeIVE: \"$codium\"$extDirArg")
       }
     }
 
@@ -1546,7 +1554,7 @@ import Init._
       val extDirArg = installExtensions(codium, extensionsDir)
       if (updated) {
         if (extDirArg.size > 0) {
-          println(s"To launch CodeIVE: $codium$extDirArg")
+          println(s"To launch CodeIVE: \"$codium\"$extDirArg")
         } else {
           println(s"To launch CodeIVE: ${vscodium / "CodeIVE.exe"}")
         }
