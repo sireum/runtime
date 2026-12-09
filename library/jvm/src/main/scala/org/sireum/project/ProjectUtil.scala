@@ -387,8 +387,10 @@ object ProjectUtil {
         val cmds: ISZ[String] =
           if (Os.isWin) ISZ[String]("cmd", "/C", cmdFile.name, "json")
           else ISZ[String]("bash", "-c", s""""${cmdFile.canon.string}" json""")
+        // Use the standard backend, as Proyek.getProject does: NuProcess can leave an exited
+        // child unreaped and its waitFor hanging (see .ci/watchdog.sh in kekinian).
         val pr = Os.proc(cmds).at(cmdFile.up.canon).env(ISZ("SIREUM_HOME" ~> Os.sireumHomeOpt.get.string)).
-          console.outLineAction((s: String) => project.ProjectUtil.projectJsonLine(s).isEmpty).run()
+          standard.console.outLineAction((s: String) => project.ProjectUtil.projectJsonLine(s).isEmpty).run()
         if (pr.ok) {
           projectJsonLine(pr.out) match {
             case Some(line) => JSON.toProject(line) match {
