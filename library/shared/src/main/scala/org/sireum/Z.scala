@@ -113,8 +113,10 @@ object Z extends $ZCompanion[Z] {
     @inline def *(n: Z, other: Z): Z = {
       (n, other) match {
         case (Long(n1), Long(n2)) =>
+          // Test the operands, not the wrapped product: a nonzero product that is a multiple of
+          // 2^64 (e.g. 2^32 * 2^32) wraps to 0 and must still be promoted below.
+          if (n1 == 0 || n2 == 0) return zero
           val r = n1 * n2
-          if (r == 0) return zero
           var upgrade = false
           if (n2 > n1) {
             if (((n2 == -1) && (n1 == scala.Long.MinValue)) || (r / n2 != n1))
@@ -200,8 +202,9 @@ object Z extends $ZCompanion[Z] {
     @inline def *(n: Z, other: scala.Long): Z = {
       n match {
         case Long(n1) =>
+          // Test the operands, not the wrapped product (see *(Z, Z))
+          if (n1 == 0 || other == 0) return zero
           val r = n1 * other
-          if (r == 0) return zero
           var upgrade = false
           if (other > n1) {
             if (((other == -1) && (n1 == scala.Long.MinValue)) || (r / other != n1))
@@ -297,8 +300,9 @@ object Z extends $ZCompanion[Z] {
     @inline def *(n: scala.Long, other: Z): Z = {
       other match {
         case Long(n2) =>
+          // Test the operands, not the wrapped product (see *(Z, Z))
+          if (n == 0 || n2 == 0) return zero
           val r = n * n2
-          if (r == 0) return zero
           var upgrade = false
           if (n2 > n) {
             if (((n2 == -1) && (n == scala.Long.MinValue)) || (r / n2 != n))

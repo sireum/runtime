@@ -70,6 +70,9 @@ import org.sireum._
 
 @range(min = 1, max = 10, index = T) class One10i
 
+// a range-checked (non-wrapped) 64-bit bit-vector type: +-2^62
+@bits(signed = T, width = 64, min = -4611686018427387904L, max = 4611686018427387903L) class S64_q
+
 @range(min = -1, max = 16) class M1_16
 
 object F2MessagePack {

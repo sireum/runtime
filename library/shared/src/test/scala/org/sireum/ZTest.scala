@@ -64,6 +64,38 @@ class ZTest extends TestSuite {
     def rand(): scala.BigInt = Z.random.toBigInt
 
     * - {
+      // Boundary products through all three multiplication overloads, against BigInt.  A nonzero
+      // product that is a multiple of 2^64 (e.g. 2^32 * 2^32, MIN * MIN, MIN * 2) wraps to 0 as a
+      // Long and must still be promoted.
+      val longs = scala.List(scala.Long.MinValue, scala.Long.MinValue + 1, -(1L << 62), -4294967296L, -65536L,
+        -3L, -2L, -1L, 0L, 1L, 2L, 3L, 65536L, 4294967296L, 1L << 62, scala.Long.MaxValue - 1, scala.Long.MaxValue)
+      for (a <- longs; b <- longs) {
+        val expected = scala.BigInt(a) * scala.BigInt(b)
+        val zz = (Z(a) * Z(b)).toBigInt
+        val zl = Z.MP.*(Z(a), b).toBigInt
+        val lz = Z.MP.*(a, Z(b)).toBigInt
+        assert(zz == expected, s"Failed for '$a * $b' (Z, Z); expected=$expected, result=$zz")
+        assert(zl == expected, s"Failed for '$a * $b' (Z, Long); expected=$expected, result=$zl")
+        assert(lz == expected, s"Failed for '$a * $b' (Long, Z); expected=$expected, result=$lz")
+      }
+      // operands outside Long
+      val bigs = scala.List(scala.BigInt(2).pow(64), -scala.BigInt(2).pow(64), scala.BigInt(2).pow(63), scala.BigInt(2).pow(100) + 1)
+      for (a <- bigs; b <- bigs ++ longs.map(scala.BigInt(_))) {
+        val expected = a * b
+        assert((Z(a) * Z(b)).toBigInt == expected, s"Failed for '$a * $b'")
+        assert((Z(b) * Z(a)).toBigInt == expected, s"Failed for '$b * $a'")
+      }
+      // operands beyond Long through the mixed overloads, both orders (their BigInt branches)
+      for (a <- bigs; b <- longs) {
+        val expected = a * scala.BigInt(b)
+        val zl = Z.MP.*(Z(a), b).toBigInt
+        val lz = Z.MP.*(b, Z(a)).toBigInt
+        assert(zl == expected, s"Failed for '$a * $b' (Z, Long); expected=$expected, result=$zl")
+        assert(lz == expected, s"Failed for '$b * $a' (Long, Z); expected=$expected, result=$lz")
+      }
+    }
+
+    * - {
       for ((op, op1, op2) <- scala.List[
              (Predef.String,
               Z => Z => Z,

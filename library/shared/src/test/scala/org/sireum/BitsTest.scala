@@ -74,6 +74,29 @@ class BitsTest extends TestSuite {
       }
     }
 
+    "Checked 64-bit bits multiplication" - {
+
+      * - {
+        import org.sireum.test.S64_q
+        // range-checked (non-wrapped) 64-bit bits type, bounds +-2^62: the product is checked as a
+        // mathematical value (it used to wrap to 0 through Z's multiplication and pass)
+        def outOfRange(p: => S64_q): scala.Boolean = Try(p) match {
+          case Failure(_: java.lang.AssertionError) => true
+          case _ => false
+        }
+        val p31 = S64_q.fromZ(Z(2147483648L))
+        val p32 = S64_q.fromZ(Z(4294967296L))
+        assert(outOfRange(p31 * p31), "2^31 * 2^31 = 2^62 exceeds the maximum")
+        assert(outOfRange(p32 * p32), "2^32 * 2^32 = 2^64 exceeds the maximum")
+        assert((S64_q.fromZ(Z(-2147483648L)) * p31).toMP == Z(-4611686018427387904L), "exact minimum")
+        // the wrapped S64 keeps wrapping
+        val w32 = S64.fromZ(Z(4294967296L))
+        assert((w32 * w32).toMP == Z(0))
+        assert((S64.fromZ(Z(scala.Long.MinValue)) * S64.fromZ(Z(2))).toMP == Z(0))
+      }
+
+    }
+
     "S8" - {
 
       import S8._

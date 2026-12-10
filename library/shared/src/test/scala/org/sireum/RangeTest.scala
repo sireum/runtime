@@ -35,6 +35,28 @@ class RangeTest extends TestSuite {
 
   val tests = Tests {
 
+    "Z64 multiplication checks the mathematical product" - {
+
+      * - {
+        // the product used to wrap to 0 through Z's multiplication and so passed the range check
+        val min = Z64(Z(scala.Long.MinValue))
+        def outOfRange(p: => Z64): scala.Boolean = Try(p) match {
+          case Failure(_: java.lang.AssertionError) => true
+          case _ => false
+        }
+        for (k <- scala.List(Z64(Z(2)), Z64(Z(64)), min, Z64(Z(-2)), Z64(Z(4294967296L)))) {
+          assert(outOfRange(min * k), s"Z64.Min * $k should fail the range check")
+          assert(outOfRange(k * min), s"$k * Z64.Min should fail the range check")
+        }
+        val p32 = Z64(Z(4294967296L))
+        assert(outOfRange(p32 * p32), "2^32 * 2^32 should fail the range check")
+        assert(min * Z64(Z(1)) == min)
+        assert(Z64(Z(-(1L << 62))) * Z64(Z(2)) == min)
+        assert(Z64(Z(scala.Long.MaxValue)) * Z64(Z(-1)) == Z64(Z(-scala.Long.MaxValue)))
+      }
+
+    }
+
     "N" - {
 
       * - assert(N.hasMin)
