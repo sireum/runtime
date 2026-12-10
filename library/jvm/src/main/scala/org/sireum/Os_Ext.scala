@@ -1037,7 +1037,7 @@ object Os_Ext {
     return p
   }
 
-  final class ProcessOutput(sink: (Array[Byte], Int) => Unit) extends _root_.os.ProcessOutput {
+  final class ProcessOutput(po: ProcOutput, isErr: B) extends _root_.os.ProcessOutput {
 
     override def redirectTo: ProcessBuilder.Redirect = ProcessBuilder.Redirect.PIPE
 
@@ -1047,10 +1047,15 @@ object Os_Ext {
         var r = 0
         while (r != -1) {
           r = src.read(buffer)
-          if (r != -1) sink(buffer, r)
+          // keep reading even if the sink fails, so the child is not left writing to a closed pipe;
+          // ProcOutput records the failure, which makes the result not ok
+          if (r != -1) try po.f(isErr, buffer, r) catch {
+            case t: Throwable => po.fail(t)
+          }
         }
       } catch {
-        case _: Throwable =>
+        // a read that fails, rather than ending, leaves the output incomplete
+        case t: Throwable => po.fail(t)
       } finally {
         try src.close() catch {
           case _: Throwable =>
@@ -1060,91 +1065,186 @@ object Os_Ext {
 
   }
 
+  /** Collects a child process's stdout and stderr, and echoes them to the console as the Proc asks.
+    *
+    * Every byte read from the child is kept in the result: a line action (Os.Proc.outLineAction and
+    * errLineAction) only decides whether a line is echoed to the console. A line is offered to its
+    * line action once, whole, after its newline has arrived (or at the end, if the last line has
+    * none), however the reads split it.
+    *
+    * Stderr redirected into stdout (Os.Proc.redirectErr) is treated as stdout: it uses stdout's line
+    * action and is echoed to the console's stdout, whether or not stderr is buffered.
+    *
+    * f is called by the threads reading the child's output; result (a run that completed) or
+    * cancelled (a run ended by a timeout or an interruption) by the thread that ran it. A completed
+    * run's output has been read to the end, so it is complete, and its unterminated last line is
+    * offered to the line action. A cancelled run returns what had been read, without calling a line
+    * action or waiting for one: the output read so far is kept under a lock that is never held while
+    * a line action or the console runs. Anything read after the end is dropped.
+    *
+    * A failure while reading or handling the output (for example, a line action that throws) stops
+    * the line handling and echo, on both streams, but not the collection; result reports it, and is
+    * then not ok.
+    */
   final class ProcOutput(p: Os.Proc) {
-    val out = new java.io.ByteArrayOutputStream()
-    val err = new java.io.ByteArrayOutputStream()
-    val outLine = new java.io.ByteArrayOutputStream()
-    val errLine = new java.io.ByteArrayOutputStream()
-    val newLine: Byte  = '\n'.toByte
-
-    def fEnd(): (String, String) = {
-      if (outLine.size != 0) {
-        val bs = outLine.toByteArray
-        out.write(bs)
-        if (p.shouldOutputConsole) {
-          RuntimeConsole.outWrite(bs)
-          RuntimeConsole.outFlush()
-        }
-        outLine.reset()
-      }
-      if (errLine.size != 0) {
-        val bs = errLine.toByteArray
-        err.write(bs)
-        if (p.shouldOutputConsole) {
-          if (p.isErrAsOut) {
-            RuntimeConsole.outWrite(bs)
-            RuntimeConsole.outFlush()
-          } else if (!p.isErrBuffered) {
-            RuntimeConsole.errWrite(bs)
-            RuntimeConsole.errFlush()
-          }
-        }
-        errLine.reset()
-      }
-      if (p.isErrAsOut) {
-        err.writeTo(out)
-        return (out.toString(SC.UTF_8.name), "")
-      } else {
-        return (out.toString(SC.UTF_8.name), err.toString(SC.UTF_8.name))
-      }
-    }
+    private val out = new java.io.ByteArrayOutputStream()
+    private val err = new java.io.ByteArrayOutputStream()
+    // Pending (unterminated) line bytes, per stream. Each is used only by its stream's reader thread,
+    // under that stream's handling lock, which fEnd takes only if it is free.
+    private val outLine = new java.io.ByteArrayOutputStream()
+    private val errLine = new java.io.ByteArrayOutputStream()
+    private val outHandling = new java.util.concurrent.locks.ReentrantLock()
+    private val errHandling = new java.util.concurrent.locks.ReentrantLock()
+    private val newLine: Byte = '\n'.toByte
+    @volatile private var ended: Boolean = false
+    @volatile private var failure: Throwable = null
 
     def fOut(bytes: Array[Byte], n: Int): Unit = f(F, bytes, n)
 
     def fErr(bytes: Array[Byte], n: Int): Unit = f(T, bytes, n)
 
     def f(isErr: B, bytes: Array[Byte], n: Int): Unit = {
-      val (baos, baosLine, laOpt) =
-        if (isErr) (err, errLine, p.errLineActionOpt)
-        else (out, outLine, p.outLineActionOpt)
-      val shouldOutputConsole = if (isErr) p.shouldOutputConsole && !p.isErrBuffered else p.shouldOutputConsole
-      laOpt match {
+      val shouldHandle: Boolean = this.synchronized {
+        if (ended || n <= 0) false
+        else {
+          (if (isErr) err else out).write(bytes, 0, n)
+          failure == null
+        }
+      }
+      if (shouldHandle) {
+        val handling = if (isErr) errHandling else outHandling
+        handling.lock()
+        try {
+          if (shouldContinue) handle(isErr, bytes, n)
+        } catch {
+          case t: Throwable => fail(t)
+        } finally {
+          handling.unlock()
+        }
+      }
+    }
+
+    def fail(t: Throwable): Unit = this.synchronized {
+      if (failure == null) failure = t
+    }
+
+    private def shouldContinue: Boolean = !ended && failure == null
+
+    /** Ends the collection of a completed run and returns the (out, err) strings; with redirectErr,
+      * err is in out. */
+    def fEnd(): (String, String) = end(T)
+
+    private def end(isComplete: Boolean): (String, String) = {
+      val first: Boolean = this.synchronized {
+        val r = !ended
+        ended = true
+        r
+      }
+      if (first && isComplete) {
+        lineEnd(F)
+        lineEnd(T)
+      }
+      this.synchronized {
+        if (p.isErrAsOut && err.size != 0) {
+          val o = new java.io.ByteArrayOutputStream(out.size + err.size)
+          out.writeTo(o)
+          err.writeTo(o)
+          (String(o.toString(SC.UTF_8.name)), String(""))
+        } else if (p.isErrAsOut) (String(out.toString(SC.UTF_8.name)), String(""))
+        else (String(out.toString(SC.UTF_8.name)), String(err.toString(SC.UTF_8.name)))
+      }
+    }
+
+    /** Ends the collection of a completed run and returns Ext.proc's result. A failure while reading
+      * or handling the output turns it into an Exception result, keeping the output collected and the
+      * child's exit code if that was not 0. */
+    def result(status: Z, exitCode: Z): (Z, Z, String, String) = {
+      val (o, e) = end(T)
+      failureMessage match {
+        case scala.Some(msg) =>
+          (Os.Proc.Result.Exception, if (exitCode == 0) -101 else exitCode, o, String(if (e.size == 0) msg else s"$e\n$msg"))
+        case _ => (status, exitCode, o, e)
+      }
+    }
+
+    /** Ends the collection of a run ended by a timeout or an interruption, without calling a line
+      * action, and returns Ext.proc's Timeout result; a failure while reading or handling the output
+      * is added to err. */
+    def cancelled(): (Z, Z, String, String) = {
+      val (o, e) = end(F)
+      failureMessage match {
+        case scala.Some(msg) => (Os.Proc.Result.Timeout, -100, o, String(if (e.size == 0) msg else s"$e\n$msg"))
+        case _ => (Os.Proc.Result.Timeout, -100, o, e)
+      }
+    }
+
+    private def failureMessage: scala.Option[Predef.String] = {
+      val t = failure
+      if (t == null) return scala.None
+      val sw = new java.io.StringWriter
+      t.printStackTrace(new PrintWriter(sw))
+      scala.Some(s"Failed to handle the output of: ${p.cmds.elements.mkString(" ")}\n$sw")
+    }
+
+    private def lineActionOpt(isErr: B): Option[String => B] =
+      if (isErr && !p.isErrAsOut) p.errLineActionOpt else p.outLineActionOpt
+
+    private def echo(isErr: B, bytes: Array[Byte], offset: Int, len: Int, addNewLine: B): Unit = {
+      if (!p.shouldOutputConsole) return
+      if (isErr && !p.isErrAsOut) {
+        if (p.isErrBuffered) return
+        RuntimeConsole.errWrite(bytes, offset, len)
+        if (addNewLine) RuntimeConsole.errPrintln()
+        RuntimeConsole.errFlush()
+      } else {
+        RuntimeConsole.outWrite(bytes, offset, len)
+        if (addNewLine) RuntimeConsole.outPrintln()
+        RuntimeConsole.outFlush()
+      }
+    }
+
+    private def handle(isErr: B, bytes: Array[Byte], n: Int): Unit = {
+      lineActionOpt(isErr) match {
         case Some(la) =>
-          baosLine.write(bytes, 0, n)
-          val i = bytes.indexOf(newLine)
-          if (0 <= i && i < n) {
-            val s = new Predef.String(baosLine.toString(SC.UTF_8.name))
-            val ss = s.split('\n')
-            for (i <- 0 until ss.length - 1) {
-              val line = ss(i)
-              if (la(line)) {
-                if (shouldOutputConsole) {
-                  if (isErr) RuntimeConsole.errPrintln(line) else RuntimeConsole.outPrintln(line)
-                  RuntimeConsole.flush()
-                }
-                baos.write(line.getBytes(SC.UTF_8))
-                baos.write('\n')
-              }
+          val pending = if (isErr) errLine else outLine
+          var start = 0
+          var i = 0
+          // stop as soon as the other stream fails or the run ends, not just at the next read
+          while (i < n && shouldContinue) {
+            if (bytes(i) == newLine) {
+              pending.write(bytes, start, i - start)
+              val lineBytes = pending.toByteArray
+              pending.reset()
+              if (la(String(new Predef.String(lineBytes, SC.UTF_8))) && shouldContinue) echo(isErr, lineBytes, 0, lineBytes.length, T)
+              start = i + 1
             }
-            val line = ss(ss.length - 1)
-            baosLine.reset()
-            baos.write(line.getBytes(SC.UTF_8))
-            if (bytes(n - 1) == newLine) {
-              if (la(line)) {
-                if (shouldOutputConsole) {
-                  if (isErr) RuntimeConsole.errPrintln(line) else RuntimeConsole.outPrintln(line)
-                  RuntimeConsole.flush()
-                }
-                baos.write('\n')
-              }
-            }
+            i = i + 1
           }
-        case _ =>
-          baos.write(bytes, 0, n)
-          if (shouldOutputConsole) {
-            if (isErr) RuntimeConsole.errWrite(bytes, 0, n) else RuntimeConsole.outWrite(bytes, 0, n)
-            RuntimeConsole.flush()
+          if (start < n && shouldContinue) pending.write(bytes, start, n - start)
+        case _ => echo(isErr, bytes, 0, n, F)
+      }
+    }
+
+    // Offers what is left of a completed run's last line to its line action, unless handling has
+    // failed. Its reader has finished, so the lock is free; tryLock only guards against a reader
+    // that has not.
+    private def lineEnd(isErr: B): Unit = {
+      val handling = if (isErr) errHandling else outHandling
+      if (!handling.tryLock()) return
+      try {
+        val pending = if (isErr) errLine else outLine
+        if (failure == null && pending.size != 0) {
+          val lineBytes = pending.toByteArray
+          pending.reset()
+          lineActionOpt(isErr) match {
+            case Some(la) if la(String(new Predef.String(lineBytes, SC.UTF_8))) => echo(isErr, lineBytes, 0, lineBytes.length, F)
+            case _ =>
           }
+        }
+      } catch {
+        case t: Throwable => fail(t)
+      } finally {
+        handling.unlock()
       }
     }
   }
@@ -1211,8 +1311,8 @@ object Os_Ext {
         println(p.cmds.elements.mkString(" "))
       }
       val po = new ProcOutput(p)
-      val pOut = new ProcessOutput(po.fOut)
-      def pErr = if (p.isErrAsOut) pOut else new ProcessOutput(po.fErr)
+      val pOut = new ProcessOutput(po, F)
+      def pErr = if (p.isErrAsOut) pOut else new ProcessOutput(po, T)
       val stdin: _root_.os.ProcessInput = p.in match {
         case Some(s) => new os.ProcessInput {
           val r: os.Source = s.value
@@ -1239,8 +1339,7 @@ object Os_Ext {
         var term: Boolean = false
         term = sp.join(if (p.timeoutInMillis > 0) p.timeoutInMillis.toLong else -1)
         if (term) {
-          val (pout, perr) = po.fEnd()
-          return (Os.Proc.Result.Timeout, sp.exitCode(), pout, perr)
+          return po.result(Os.Proc.Result.Timeout, sp.exitCode())
         }
       } catch {
         case _: InterruptedException =>
@@ -1248,8 +1347,7 @@ object Os_Ext {
       if (sp.isAlive()) {
         sp.destroy(shutdownGracePeriod = 500, async = true)
       }
-      val (pout, perr) = po.fEnd()
-      (Os.Proc.Result.Timeout, -100, pout, perr)
+      po.cancelled()
     }
     def nuProcess(): (Z, Z, String, String) = {
       val commands = new java.util.ArrayList(p.cmds.elements.map(_.value).asJavaCollection)
@@ -1276,11 +1374,15 @@ object Os_Ext {
       npb.setCwd(toNIO(p.wd.value))
       val po = new ProcOutput(p)
       npb.setProcessListener(new NuAbstractProcessHandler {
-        def append(isOut: B, buffer: BB): Unit = {
+        // Must not throw: NuProcess 3.0.0 then skips compacting the buffer, throws from its event
+        // loop, and stops serving its processes, leaving waitFor waiting for good.
+        def append(isOut: B, buffer: BB): Unit = try {
           val size = buffer.remaining
           val bytes = new Array[Byte](size)
           for (i <- 0 until size) bytes(i) = (buffer.get)
           if (isOut) po.f(F, bytes, bytes.length) else po.f(T, bytes, bytes.length)
+        } catch {
+          case t: Throwable => po.fail(t)
         }
 
         override def onStderr(buffer: BB, closed: Boolean): Unit = {
@@ -1302,8 +1404,7 @@ object Os_Ext {
         try {
           val exitCode = np.waitFor(if (p.timeoutInMillis > 0) p.timeoutInMillis.toLong else 0, TU.MILLISECONDS)
           if (exitCode != scala.Int.MinValue) {
-            val (pout, perr) = po.fEnd()
-            return (Os.Proc.Result.Normal, exitCode, pout, perr)
+            return po.result(Os.Proc.Result.Normal, exitCode)
           }
         } catch {
           case _: InterruptedException =>
@@ -1319,8 +1420,7 @@ object Os_Ext {
           catch {
             case _: Throwable =>
           }
-        val (pout, perr) = po.fEnd()
-        (Os.Proc.Result.Timeout, -100, pout, perr)
+        po.cancelled()
       } else (Os.Proc.Result.Exception, -101, "", s"Could not execute command: ${p.cmds.elements.mkString(" ")}")
     }
     try {
