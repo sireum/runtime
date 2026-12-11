@@ -97,6 +97,89 @@ class BitsTest extends TestSuite {
 
     }
 
+    "Sub-width unsigned conversions" - {
+
+      * - {
+        // every U8/U16/U32/U64 conversion to a narrower unsigned type, through the public API:
+        // 0, max - 1 and max convert with the same value (U16.toU9..U15 and U64.toU33..U63 used to
+        // reject max; U32.toU17..U31 were unimplemented), and max + 1 fails the require
+        val failures = scala.collection.mutable.ArrayBuffer[Predef.String]()
+        def check(name: Predef.String, conv: Z => Z, width: Int): Unit = {
+          val max = (scala.BigInt(1) << width) - 1
+          for (v <- Seq(scala.BigInt(0), max - 1, max)) Try(conv(Z(v))) match {
+            case Success(r) => if (r != Z(v)) failures += s"$name($v) = $r"
+            case Failure(e) => failures += s"$name($v) failed: $e"
+          }
+          Try(conv(Z(max + 1))) match {
+            case Failure(_: java.lang.IllegalArgumentException) =>
+            case r => failures += s"$name(${max + 1}) = $r, expected a failed require"
+          }
+        }
+        check("U8.toU1", x => conversions.U8.toU1(U8.fromZ(x)).toMP, 1)
+        check("U8.toU2", x => conversions.U8.toU2(U8.fromZ(x)).toMP, 2)
+        check("U8.toU3", x => conversions.U8.toU3(U8.fromZ(x)).toMP, 3)
+        check("U8.toU4", x => conversions.U8.toU4(U8.fromZ(x)).toMP, 4)
+        check("U8.toU5", x => conversions.U8.toU5(U8.fromZ(x)).toMP, 5)
+        check("U8.toU6", x => conversions.U8.toU6(U8.fromZ(x)).toMP, 6)
+        check("U8.toU7", x => conversions.U8.toU7(U8.fromZ(x)).toMP, 7)
+        check("U16.toU9", x => conversions.U16.toU9(U16.fromZ(x)).toMP, 9)
+        check("U16.toU10", x => conversions.U16.toU10(U16.fromZ(x)).toMP, 10)
+        check("U16.toU11", x => conversions.U16.toU11(U16.fromZ(x)).toMP, 11)
+        check("U16.toU12", x => conversions.U16.toU12(U16.fromZ(x)).toMP, 12)
+        check("U16.toU13", x => conversions.U16.toU13(U16.fromZ(x)).toMP, 13)
+        check("U16.toU14", x => conversions.U16.toU14(U16.fromZ(x)).toMP, 14)
+        check("U16.toU15", x => conversions.U16.toU15(U16.fromZ(x)).toMP, 15)
+        check("U32.toU17", x => conversions.U32.toU17(U32.fromZ(x)).toMP, 17)
+        check("U32.toU18", x => conversions.U32.toU18(U32.fromZ(x)).toMP, 18)
+        check("U32.toU19", x => conversions.U32.toU19(U32.fromZ(x)).toMP, 19)
+        check("U32.toU20", x => conversions.U32.toU20(U32.fromZ(x)).toMP, 20)
+        check("U32.toU21", x => conversions.U32.toU21(U32.fromZ(x)).toMP, 21)
+        check("U32.toU22", x => conversions.U32.toU22(U32.fromZ(x)).toMP, 22)
+        check("U32.toU23", x => conversions.U32.toU23(U32.fromZ(x)).toMP, 23)
+        check("U32.toU24", x => conversions.U32.toU24(U32.fromZ(x)).toMP, 24)
+        check("U32.toU25", x => conversions.U32.toU25(U32.fromZ(x)).toMP, 25)
+        check("U32.toU26", x => conversions.U32.toU26(U32.fromZ(x)).toMP, 26)
+        check("U32.toU27", x => conversions.U32.toU27(U32.fromZ(x)).toMP, 27)
+        check("U32.toU28", x => conversions.U32.toU28(U32.fromZ(x)).toMP, 28)
+        check("U32.toU29", x => conversions.U32.toU29(U32.fromZ(x)).toMP, 29)
+        check("U32.toU30", x => conversions.U32.toU30(U32.fromZ(x)).toMP, 30)
+        check("U32.toU31", x => conversions.U32.toU31(U32.fromZ(x)).toMP, 31)
+        check("U64.toU33", x => conversions.U64.toU33(U64.fromZ(x)).toMP, 33)
+        check("U64.toU34", x => conversions.U64.toU34(U64.fromZ(x)).toMP, 34)
+        check("U64.toU35", x => conversions.U64.toU35(U64.fromZ(x)).toMP, 35)
+        check("U64.toU36", x => conversions.U64.toU36(U64.fromZ(x)).toMP, 36)
+        check("U64.toU37", x => conversions.U64.toU37(U64.fromZ(x)).toMP, 37)
+        check("U64.toU38", x => conversions.U64.toU38(U64.fromZ(x)).toMP, 38)
+        check("U64.toU39", x => conversions.U64.toU39(U64.fromZ(x)).toMP, 39)
+        check("U64.toU40", x => conversions.U64.toU40(U64.fromZ(x)).toMP, 40)
+        check("U64.toU41", x => conversions.U64.toU41(U64.fromZ(x)).toMP, 41)
+        check("U64.toU42", x => conversions.U64.toU42(U64.fromZ(x)).toMP, 42)
+        check("U64.toU43", x => conversions.U64.toU43(U64.fromZ(x)).toMP, 43)
+        check("U64.toU44", x => conversions.U64.toU44(U64.fromZ(x)).toMP, 44)
+        check("U64.toU45", x => conversions.U64.toU45(U64.fromZ(x)).toMP, 45)
+        check("U64.toU46", x => conversions.U64.toU46(U64.fromZ(x)).toMP, 46)
+        check("U64.toU47", x => conversions.U64.toU47(U64.fromZ(x)).toMP, 47)
+        check("U64.toU48", x => conversions.U64.toU48(U64.fromZ(x)).toMP, 48)
+        check("U64.toU49", x => conversions.U64.toU49(U64.fromZ(x)).toMP, 49)
+        check("U64.toU50", x => conversions.U64.toU50(U64.fromZ(x)).toMP, 50)
+        check("U64.toU51", x => conversions.U64.toU51(U64.fromZ(x)).toMP, 51)
+        check("U64.toU52", x => conversions.U64.toU52(U64.fromZ(x)).toMP, 52)
+        check("U64.toU53", x => conversions.U64.toU53(U64.fromZ(x)).toMP, 53)
+        check("U64.toU54", x => conversions.U64.toU54(U64.fromZ(x)).toMP, 54)
+        check("U64.toU55", x => conversions.U64.toU55(U64.fromZ(x)).toMP, 55)
+        check("U64.toU56", x => conversions.U64.toU56(U64.fromZ(x)).toMP, 56)
+        check("U64.toU57", x => conversions.U64.toU57(U64.fromZ(x)).toMP, 57)
+        check("U64.toU58", x => conversions.U64.toU58(U64.fromZ(x)).toMP, 58)
+        check("U64.toU59", x => conversions.U64.toU59(U64.fromZ(x)).toMP, 59)
+        check("U64.toU60", x => conversions.U64.toU60(U64.fromZ(x)).toMP, 60)
+        check("U64.toU61", x => conversions.U64.toU61(U64.fromZ(x)).toMP, 61)
+        check("U64.toU62", x => conversions.U64.toU62(U64.fromZ(x)).toMP, 62)
+        check("U64.toU63", x => conversions.U64.toU63(U64.fromZ(x)).toMP, 63)
+        assert(failures.isEmpty, failures.mkString("\n"))
+      }
+
+    }
+
     "S8" - {
 
       import S8._

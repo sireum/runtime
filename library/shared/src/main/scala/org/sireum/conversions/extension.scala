@@ -1449,43 +1449,43 @@ object U16_Ext {
 
   @pure def toU9(n: U16): U9 = {
     val v = n.toMP
-    require(0 <= v && v < z"511")
+    require(0 <= v && v <= z"511")
     return org.sireum.U9(v)
   }
 
   @pure def toU10(n: U16): U10 = {
     val v = n.toMP
-    require(0 <= v && v < z"1023")
+    require(0 <= v && v <= z"1023")
     return org.sireum.U10(v)
   }
 
   @pure def toU11(n: U16): U11 = {
     val v = n.toMP
-    require(0 <= v && v < z"2047")
+    require(0 <= v && v <= z"2047")
     return org.sireum.U11(v)
   }
 
   @pure def toU12(n: U16): U12 = {
     val v = n.toMP
-    require(0 <= v && v < z"4095")
+    require(0 <= v && v <= z"4095")
     return org.sireum.U12(v)
   }
 
   @pure def toU13(n: U16): U13 = {
     val v = n.toMP
-    require(0 <= v && v < z"8191")
+    require(0 <= v && v <= z"8191")
     return org.sireum.U13(v)
   }
 
   @pure def toU14(n: U16): U14 = {
     val v = n.toMP
-    require(0 <= v && v < z"16383")
+    require(0 <= v && v <= z"16383")
     return org.sireum.U14(v)
   }
 
   @pure def toU15(n: U16): U15 = {
     val v = n.toMP
-    require(0 <= v && v < z"32767")
+    require(0 <= v && v <= z"32767")
     return org.sireum.U15(v)
   }
 
@@ -1647,35 +1647,95 @@ object U32_Ext {
     org.sireum.U16(mp)
   }
 
-  @pure def toU17(n: U32): U17 = $
+  @pure def toU17(n: U32): U17 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"131071")
+    return org.sireum.U17(v)
+  }
 
-  @pure def toU18(n: U32): U18 = $
+  @pure def toU18(n: U32): U18 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"262143")
+    return org.sireum.U18(v)
+  }
 
-  @pure def toU19(n: U32): U19 = $
+  @pure def toU19(n: U32): U19 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"524287")
+    return org.sireum.U19(v)
+  }
 
-  @pure def toU20(n: U32): U20 = $
+  @pure def toU20(n: U32): U20 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"1048575")
+    return org.sireum.U20(v)
+  }
 
-  @pure def toU21(n: U32): U21 = $
+  @pure def toU21(n: U32): U21 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"2097151")
+    return org.sireum.U21(v)
+  }
 
-  @pure def toU22(n: U32): U22 = $
+  @pure def toU22(n: U32): U22 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"4194303")
+    return org.sireum.U22(v)
+  }
 
-  @pure def toU23(n: U32): U23 = $
+  @pure def toU23(n: U32): U23 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"8388607")
+    return org.sireum.U23(v)
+  }
 
-  @pure def toU24(n: U32): U24 = $
+  @pure def toU24(n: U32): U24 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"16777215")
+    return org.sireum.U24(v)
+  }
 
-  @pure def toU25(n: U32): U25 = $
+  @pure def toU25(n: U32): U25 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"33554431")
+    return org.sireum.U25(v)
+  }
 
-  @pure def toU26(n: U32): U26 = $
+  @pure def toU26(n: U32): U26 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"67108863")
+    return org.sireum.U26(v)
+  }
 
-  @pure def toU27(n: U32): U27 = $
+  @pure def toU27(n: U32): U27 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"134217727")
+    return org.sireum.U27(v)
+  }
 
-  @pure def toU28(n: U32): U28 = $
+  @pure def toU28(n: U32): U28 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"268435455")
+    return org.sireum.U28(v)
+  }
 
-  @pure def toU29(n: U32): U29 = $
+  @pure def toU29(n: U32): U29 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"536870911")
+    return org.sireum.U29(v)
+  }
 
-  @pure def toU30(n: U32): U30 = $
+  @pure def toU30(n: U32): U30 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"1073741823")
+    return org.sireum.U30(v)
+  }
 
-  @pure def toU31(n: U32): U31 = $
+  @pure def toU31(n: U32): U31 = {
+    val v = n.toMP
+    require(0 <= v && v <= z"2147483647")
+    return org.sireum.U31(v)
+  }
 
   @pure def toU32(n: U32): U32 = {
     val mp = n.toMP
@@ -1891,187 +1951,187 @@ object U64_Ext {
 
   @pure def toU33(n: U64): U33 = {
     val v = n.toMP
-    require(0 <= v && v < z"8589934591")
+    require(0 <= v && v <= z"8589934591")
     return org.sireum.U33(v)
   }
 
   @pure def toU34(n: U64): U34 = {
     val v = n.toMP
-    require(0 <= v && v < z"17179869183")
+    require(0 <= v && v <= z"17179869183")
     return org.sireum.U34(v)
   }
 
   @pure def toU35(n: U64): U35 = {
     val v = n.toMP
-    require(0 <= v && v < z"34359738367")
+    require(0 <= v && v <= z"34359738367")
     return org.sireum.U35(v)
   }
 
   @pure def toU36(n: U64): U36 = {
     val v = n.toMP
-    require(0 <= v && v < z"68719476735")
+    require(0 <= v && v <= z"68719476735")
     return org.sireum.U36(v)
   }
 
   @pure def toU37(n: U64): U37 = {
     val v = n.toMP
-    require(0 <= v && v < z"137438953471")
+    require(0 <= v && v <= z"137438953471")
     return org.sireum.U37(v)
   }
 
   @pure def toU38(n: U64): U38 = {
     val v = n.toMP
-    require(0 <= v && v < z"274877906943")
+    require(0 <= v && v <= z"274877906943")
     return org.sireum.U38(v)
   }
 
   @pure def toU39(n: U64): U39 = {
     val v = n.toMP
-    require(0 <= v && v < z"549755813887")
+    require(0 <= v && v <= z"549755813887")
     return org.sireum.U39(v)
   }
 
   @pure def toU40(n: U64): U40 = {
     val v = n.toMP
-    require(0 <= v && v < z"1099511627775")
+    require(0 <= v && v <= z"1099511627775")
     return org.sireum.U40(v)
   }
 
   @pure def toU41(n: U64): U41 = {
     val v = n.toMP
-    require(0 <= v && v < z"2199023255551")
+    require(0 <= v && v <= z"2199023255551")
     return org.sireum.U41(v)
   }
 
   @pure def toU42(n: U64): U42 = {
     val v = n.toMP
-    require(0 <= v && v < z"4398046511103")
+    require(0 <= v && v <= z"4398046511103")
     return org.sireum.U42(v)
   }
 
   @pure def toU43(n: U64): U43 = {
     val v = n.toMP
-    require(0 <= v && v < z"8796093022207")
+    require(0 <= v && v <= z"8796093022207")
     return org.sireum.U43(v)
   }
 
   @pure def toU44(n: U64): U44 = {
     val v = n.toMP
-    require(0 <= v && v < z"17592186044415")
+    require(0 <= v && v <= z"17592186044415")
     return org.sireum.U44(v)
   }
 
   @pure def toU45(n: U64): U45 = {
     val v = n.toMP
-    require(0 <= v && v < z"35184372088831")
+    require(0 <= v && v <= z"35184372088831")
     return org.sireum.U45(v)
   }
 
   @pure def toU46(n: U64): U46 = {
     val v = n.toMP
-    require(0 <= v && v < z"70368744177663")
+    require(0 <= v && v <= z"70368744177663")
     return org.sireum.U46(v)
   }
 
   @pure def toU47(n: U64): U47 = {
     val v = n.toMP
-    require(0 <= v && v < z"140737488355327")
+    require(0 <= v && v <= z"140737488355327")
     return org.sireum.U47(v)
   }
 
   @pure def toU48(n: U64): U48 = {
     val v = n.toMP
-    require(0 <= v && v < z"281474976710655")
+    require(0 <= v && v <= z"281474976710655")
     return org.sireum.U48(v)
   }
 
   @pure def toU49(n: U64): U49 = {
     val v = n.toMP
-    require(0 <= v && v < z"562949953421311")
+    require(0 <= v && v <= z"562949953421311")
     return org.sireum.U49(v)
   }
 
   @pure def toU50(n: U64): U50 = {
     val v = n.toMP
-    require(0 <= v && v < z"1125899906842623")
+    require(0 <= v && v <= z"1125899906842623")
     return org.sireum.U50(v)
   }
 
   @pure def toU51(n: U64): U51 = {
     val v = n.toMP
-    require(0 <= v && v < z"2251799813685247")
+    require(0 <= v && v <= z"2251799813685247")
     return org.sireum.U51(v)
   }
 
   @pure def toU52(n: U64): U52 = {
     val v = n.toMP
-    require(0 <= v && v < z"4503599627370495")
+    require(0 <= v && v <= z"4503599627370495")
     return org.sireum.U52(v)
   }
 
   @pure def toU53(n: U64): U53 = {
     val v = n.toMP
-    require(0 <= v && v < z"9007199254740991")
+    require(0 <= v && v <= z"9007199254740991")
     return org.sireum.U53(v)
   }
 
   @pure def toU54(n: U64): U54 = {
     val v = n.toMP
-    require(0 <= v && v < z"18014398509481983")
+    require(0 <= v && v <= z"18014398509481983")
     return org.sireum.U54(v)
   }
 
   @pure def toU55(n: U64): U55 = {
     val v = n.toMP
-    require(0 <= v && v < z"36028797018963967")
+    require(0 <= v && v <= z"36028797018963967")
     return org.sireum.U55(v)
   }
 
   @pure def toU56(n: U64): U56 = {
     val v = n.toMP
-    require(0 <= v && v < z"72057594037927935")
+    require(0 <= v && v <= z"72057594037927935")
     return org.sireum.U56(v)
   }
 
   @pure def toU57(n: U64): U57 = {
     val v = n.toMP
-    require(0 <= v && v < z"144115188075855871")
+    require(0 <= v && v <= z"144115188075855871")
     return org.sireum.U57(v)
   }
 
   @pure def toU58(n: U64): U58 = {
     val v = n.toMP
-    require(0 <= v && v < z"288230376151711743")
+    require(0 <= v && v <= z"288230376151711743")
     return org.sireum.U58(v)
   }
 
   @pure def toU59(n: U64): U59 = {
     val v = n.toMP
-    require(0 <= v && v < z"576460752303423487")
+    require(0 <= v && v <= z"576460752303423487")
     return org.sireum.U59(v)
   }
 
   @pure def toU60(n: U64): U60 = {
     val v = n.toMP
-    require(0 <= v && v < z"1152921504606846975")
+    require(0 <= v && v <= z"1152921504606846975")
     return org.sireum.U60(v)
   }
 
   @pure def toU61(n: U64): U61 = {
     val v = n.toMP
-    require(0 <= v && v < z"2305843009213693951")
+    require(0 <= v && v <= z"2305843009213693951")
     return org.sireum.U61(v)
   }
 
   @pure def toU62(n: U64): U62 = {
     val v = n.toMP
-    require(0 <= v && v < z"4611686018427387903")
+    require(0 <= v && v <= z"4611686018427387903")
     return org.sireum.U62(v)
   }
 
   @pure def toU63(n: U64): U63 = {
     val v = n.toMP
-    require(0 <= v && v < z"9223372036854775807")
+    require(0 <= v && v <= z"9223372036854775807")
     return org.sireum.U63(v)
   }
 
