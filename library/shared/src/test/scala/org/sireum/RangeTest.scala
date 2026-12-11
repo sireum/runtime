@@ -35,6 +35,23 @@ class RangeTest extends TestSuite {
 
   val tests = Tests {
 
+    "N64 is bounded by 2^64 - 1" - {
+
+      * - {
+        // N64's declared maximum used to be 2^64 + 1, so 2^64 and 2^64 + 1 were valid N64 values
+        val max = scala.BigInt(1) << 64
+        def fails(p: => Any): scala.Boolean = Try(p).isFailure
+        assert(N64.Max.toMP == Z(max - 1))
+        assert(N64(Z(max - 1)).toMP == Z(max - 1))
+        assert(conversions.Z.toN64(Z(max - 1)).toMP == Z(max - 1))
+        assert(fails(N64(Z(max))), "N64(2^64)")
+        assert(fails(N64(Z(max + 1))), "N64(2^64 + 1)")
+        assert(fails(conversions.Z.toN64(Z(max))), "Z.toN64(2^64)")
+        assert(fails(N64.Max + N64(Z(1))), "N64.Max + 1")
+      }
+
+    }
+
     "Z64 multiplication checks the mathematical product" - {
 
       * - {

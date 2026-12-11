@@ -42,7 +42,7 @@ package org.sireum
 
 @range(min = 0, max = 4294967295L) class N32
 
-@range(min = 0, max = z"18,446,744,073,709,551,617") class N64
+@range(min = 0, max = z"18,446,744,073,709,551,615") class N64
 
 @bits(signed = T, width = 8) class S8
 
