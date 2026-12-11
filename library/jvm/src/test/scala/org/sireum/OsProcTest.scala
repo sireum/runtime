@@ -355,7 +355,7 @@ class OsProcTest extends TestSuite {
   val splitScript: Predef.String =
     "printf 'first\\nabc'; sleep 0.3; printf '\\n'; sleep 0.3; printf '{js'; sleep 0.3; printf 'on}\\nlast\\n'"
 
-  "a child's split writes, through both backends" in {
+  "a child's split writes, through the default and the standard backend" in {
     if (!Os.isWin) {
       for (standard <- Seq(T, F)) {
         val p0 = Os.proc(ISZ[String]("bash", "-c", splitScript)).outLineAction(s => !isJson(s))
@@ -367,9 +367,12 @@ class OsProcTest extends TestSuite {
     }
   }
 
+  // Of the platforms tested here, Os.proc uses NuProcess only on Linux amd64; it always uses the
+  // standard backend on macOS and Linux ARM (Windows is not tested)
+  val usesNuProcess: B = Os.kind == Os.Kind.Linux
+
   "a throwing line action on NuProcess returns instead of hanging" in {
-    // NuProcess is not used on Windows here, nor on Linux ARM, where Os.proc always uses the standard backend
-    if (!Os.isWin && Os.kind != Os.Kind.LinuxArm) {
+    if (usesNuProcess) {
       var threads = ISZ[String]()
       val p = Os.proc(ISZ[String]("bash", "-c", splitScript)).outLineAction(s => {
         threads = threads :+ String(Thread.currentThread.getName)
@@ -379,6 +382,232 @@ class OsProcTest extends TestSuite {
       assert(threads.nonEmpty && ops.StringOps(threads(0)).startsWith("NuProcess"))
       assert(!r.ok && r.exitCode == Z(-101))
       assert(r.out == String("first\nabc\n{json}\nlast\n"))
+    }
+  }
+
+  // runs n copies of body on k threads at once, so that children exit while the launching threads
+  // are busy; returns the results that fail check
+  def concurrently[T](k: Int, n: Int)(body: => T)(check: T => B): Seq[T] = {
+    val bad = new java.util.concurrent.ConcurrentLinkedQueue[T]
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(k)
+    try {
+      val fs = for (_ <- 0 until n) yield pool.submit(new Runnable {
+        def run(): Unit = {
+          val r = body
+          if (!check(r)) bad.add(r)
+        }
+      })
+      for (f <- fs) f.get(120, TimeUnit.SECONDS)
+    } finally pool.shutdownNow()
+    import scala.jdk.CollectionConverters._
+    bad.asScala.toSeq
+  }
+
+  "a child that exits before start's caller looks is not reported as not executed" in {
+    // NuProcess clears isRunning on its event thread when the child exits, which can happen before
+    // the thread that started it checks; Os.proc used to report such a run as "Could not execute"
+    // (-101), with its output dropped. Far more launching threads than cores get some of them
+    // descheduled right after start; with the old check, about 4% of these runs failed on a 16-core
+    // Mac (before macOS moved to the standard backend)
+    if (usesNuProcess) {
+      val bad = concurrently(64, 5000)(Os.proc(ISZ[String]("printf", "x")).run())(r => r.ok && r.out == String("x"))
+      assert(bad.size == 0, s"${bad.size} of 5000 runs failed, e.g., ${bad.headOption}")
+    }
+  }
+
+  "a child's output is collected whole when it exits right after writing" in {
+    // NuProcess on macOS closes the pipes when the child's exit is reported, dropping whatever the
+    // child wrote that had not been read yet (51 of 2000 runs of 200000 lines lost output there), which
+    // is why Os.proc uses the standard backend on macOS
+    if (!Os.isWin) {
+      val n = 50000
+      // bash writes the lines itself and exits at once; the line action keeps the reader busy, so
+      // that the exit tends to be seen while output is still unread
+      val bad = concurrently(64, 1000)(Os.proc(ISZ[String]("bash", "-c", s"printf 'y%.0s\\n' {1..$n}; printf x >&2")).
+        outLineAction(_ => T).run())(r => r.ok && r.out.size == 2 * n && r.err == String("x"))
+      assert(bad.size == 0, s"${bad.size} of 1000 runs failed, e.g., ${bad.headOption.map(r => (r.exitCode, r.out.size, r.err))}")
+    }
+  }
+
+  "input to a child that exits without reading it is not reported as not executed" in {
+    // writing stdin to a child that already exited threw IllegalStateException out of Os.proc
+    if (usesNuProcess) {
+      val bad = concurrently(64, 500)(Os.proc(ISZ[String]("true")).input(String("x" * 100000)).run())(r => r.ok)
+      assert(bad.size == 0, s"${bad.size} of 500 runs failed, e.g., ${bad.headOption}")
+    }
+  }
+
+  "a command that cannot be launched is reported as not executed, through the default and the standard backend" in {
+    if (!Os.isWin) {
+      for (standard <- Seq(T, F)) {
+        val p0 = Os.proc(ISZ[String]("/nonexistent/sireum-os-proc-test"))
+        val r = within(30000)((if (standard) p0.standard else p0).run())
+        assert(!r.ok && r.exitCode == Z(-101), s"standard = $standard: $r")
+        if (usesNuProcess && !standard) assert(ops.StringOps(r.err).contains("Could not execute command"), r.err.value)
+      }
+    }
+  }
+
+  // the default backend, and the standard one
+  def backends(p: Os.Proc): Seq[(B, Os.Proc)] = Seq((F, p), (T, p.standard))
+
+  "a completed run is reported as Normal, through the default and the standard backend" in {
+    if (!Os.isWin) {
+      for ((standard, p) <- backends(Os.proc(ISZ[String]("printf", "x")))) {
+        val r = within(30000)(p.run())
+        assert(r.status == Os.Proc.Result.Normal && r.ok && r.out == String("x"), s"standard = $standard: $r")
+      }
+    }
+  }
+
+  "a child's exit code 127 keeps its output, through the default and the standard backend" in {
+    if (!Os.isWin) {
+      for ((standard, p) <- backends(Os.proc(ISZ[String]("bash", "-c", "printf o; printf e >&2; exit 127")))) {
+        val r = within(30000)(p.run())
+        assert(r.out == String("o") && ops.StringOps(r.err).startsWith("e"), s"standard = $standard: $r")
+        if (usesNuProcess && !standard) {
+          // NuProcess cannot tell an exit code 127 from a failed exec
+          assert(r.status == Os.Proc.Result.Exception && r.exitCode == Z(-101) &&
+            ops.StringOps(r.err).contains("Could not execute command"), s"standard = $standard: $r")
+        } else assert(r.status == Os.Proc.Result.Normal && r.exitCode == Z(127), s"standard = $standard: $r")
+      }
+    }
+  }
+
+  "a timeout is kept while a line action blocks, through the default and the standard backend" in {
+    if (!Os.isWin) {
+      val release = new CountDownLatch(1)
+      try {
+        val p0 = Os.proc(ISZ[String]("bash", "-c", "echo a; echo b; exec sleep 30")).timeout(500).outLineAction(_ => {
+          release.await()
+          T
+        })
+        for ((standard, p) <- backends(p0)) {
+          val start = System.currentTimeMillis
+          val r = within(30000)(p.run())
+          val elapsed = System.currentTimeMillis - start
+          assert(r.status == Os.Proc.Result.Timeout && r.exitCode == Z(-100), s"standard = $standard: $r")
+          assert(elapsed < 10000, s"standard = $standard: took $elapsed ms")
+        }
+        // the helper thread waiting for the standard backend's output readers is not left behind
+        assert(eventually(liveThreads("Os.proc join") == 0), s"${liveThreads("Os.proc join")} Os.proc join thread(s) left")
+      } finally release.countDown()
+    }
+  }
+
+  def liveThreads(name: Predef.String): Int = Thread.getAllStackTraces.keySet.toArray(Array[Thread]()).count(t => t.isAlive && t.getName == name)
+
+  // whether cond holds within 5 s
+  def eventually(cond: => Boolean): Boolean = {
+    val deadline = System.currentTimeMillis + 5000
+    while (!cond && System.currentTimeMillis < deadline) Thread.sleep(50)
+    cond
+  }
+
+  "a command that cannot be launched leaves no JVM-exit hook behind on the standard backend" in {
+    // os-lib's own hook was registered before the launch and kept when it failed (its monitor thread
+    // then died with the launch's exception, and the hook would try the launch again at JVM exit)
+    if (!Os.isWin) {
+      val uncaught = new java.util.concurrent.ConcurrentLinkedQueue[Predef.String]
+      val old = Thread.getDefaultUncaughtExceptionHandler
+      Thread.setDefaultUncaughtExceptionHandler((t: Thread, _: Throwable) => {
+        uncaught.add(t.getName)
+        ()
+      })
+      try {
+        val r = within(30000)(Os.proc(ISZ[String]("/nonexistent/sireum-os-proc-test")).standard.run())
+        assert(!r.ok && r.exitCode == Z(-101), r.toString)
+        Thread.sleep(500)
+        assert(uncaught.isEmpty && liveThreads("subprocess-shutdown-hook-monitor") == 0, uncaught.toString)
+      } finally Thread.setDefaultUncaughtExceptionHandler(old)
+    }
+  }
+
+  // the pid printed by a child that ignores SIGTERM, which is then still alive
+  val termIgnoringChild: ISZ[String] = ISZ[String]("bash", "-c", "trap '' TERM; echo $$; exec sleep 30")
+
+  // whether the process is alive (a Linux zombie, killed but not yet reaped, counts as ended: where
+  // the process that adopts orphans does not reap them, as in some containers, it stays a zombie)
+  def isAlive(h: ProcessHandle): Boolean = h.isAlive && !(Os.isLinux && (try {
+    val stat = new Predef.String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(s"/proc/${h.pid}/stat")))
+    stat.substring(stat.lastIndexOf(')') + 2).startsWith("Z")
+  } catch {
+    case _: Throwable => false
+  }))
+
+  // the handle of the process with the given pid, looked up once, so that a later process with the
+  // same pid is never taken for it
+  def handle(pid: Long): scala.Option[ProcessHandle] = {
+    val h = ProcessHandle.of(pid)
+    if (h.isPresent) scala.Some(h.get) else scala.None
+  }
+
+  // whether the process with the given pid is still alive after up to 5 s (a killed child stays
+  // visible until it is reaped)
+  def isAlive(pid: Long): Boolean = handle(pid) match {
+    case scala.Some(h) =>
+      val deadline = System.currentTimeMillis + 5000
+      while (isAlive(h) && System.currentTimeMillis < deadline) Thread.sleep(50)
+      isAlive(h)
+    case _ => false
+  }
+
+  "a child that ignores SIGTERM is killed at a timeout, through the default and the standard backend" in {
+    if (!Os.isWin) {
+      for ((standard, p) <- backends(Os.proc(termIgnoringChild).timeout(1000))) {
+        val r = within(30000)(p.run())
+        assert(r.status == Os.Proc.Result.Timeout, s"standard = $standard: $r")
+        val pid = ops.StringOps(r.out).trim
+        assert(pid.value.nonEmpty && !isAlive(java.lang.Long.parseLong(pid.value)), s"standard = $standard: $r")
+      }
+    }
+  }
+
+  "a child that ignores SIGTERM is killed when Os.proc is interrupted, through the default and the standard backend" in {
+    if (!Os.isWin) {
+      for ((standard, p0) <- backends(Os.proc(termIgnoringChild))) {
+        val started = new CountDownLatch(1)
+        val p = p0.outLineAction(_ => {
+          started.countDown()
+          T
+        })
+        var r: Os.Proc.Result = null
+        val t = new Thread(() => r = p.run())
+        t.setDaemon(true)
+        t.start()
+        assert(started.await(30, TimeUnit.SECONDS), s"standard = $standard: the child did not start")
+        t.interrupt()
+        t.join(10000)
+        assert(!t.isAlive && r != null && r.status == Os.Proc.Result.Timeout, s"standard = $standard: $r")
+        val pid = ops.StringOps(r.out).trim
+        assert(pid.value.nonEmpty && !isAlive(java.lang.Long.parseLong(pid.value)), s"standard = $standard: $r")
+      }
+    }
+  }
+
+  "a descendant that holds the output open and ignores SIGTERM is killed at a timeout on the standard backend" in {
+    // the child's own children are listed before it is ended: once it exits (here, at SIGTERM), they
+    // are re-parented and can no longer be found from it (NuProcess ends only the child itself).
+    // Skipped where processes cannot be listed (e.g., in a macOS sandbox), as the child is then
+    // ended alone.
+    val canListDescendants: Boolean = try {
+      ProcessHandle.current.descendants.count
+      true
+    } catch {
+      case _: Throwable => false
+    }
+    if (!Os.isWin && canListDescendants) {
+      var hs = Seq[ProcessHandle]()
+      try {
+        val p = Os.proc(ISZ[String]("bash", "-c", "echo $$; (trap '' TERM; exec sleep 30) & echo $!; wait")).timeout(1000).standard
+        val r = within(30000)(p.run())
+        val pids = ops.StringOps(r.out).trim.value.split('\n').toSeq.filter(_.nonEmpty).map(java.lang.Long.parseLong)
+        hs = pids.flatMap(handle)
+        assert(r.status == Os.Proc.Result.Timeout && pids.size == 2, r.toString)
+        val deadline = System.currentTimeMillis + 5000
+        while (hs.exists(h => isAlive(h)) && System.currentTimeMillis < deadline) Thread.sleep(50)
+        for (h <- hs) assert(!isAlive(h), s"${h.pid} is alive: $r")
+      } finally for (h <- hs) h.destroyForcibly()
     }
   }
 }

@@ -1292,6 +1292,44 @@ object Os_Ext {
         if (_osKind == Os.Kind.Win) pr(cmds = ISZ[String]("cmd", "/c") ++ enhanceJavaCommand(pr.cmds))
         else pr(cmds = "sh" +: enhanceJavaCommand(pr.cmds))
       else pr(cmds = enhanceJavaCommand(pr.cmds))
+    // Ends a child and its descendants: they are listed first (once a process exits, its children are
+    // re-parented and can no longer be found from it, which is why os-lib's destroy misses them), sent
+    // SIGTERM, and those still alive after graceMillis are killed. Only ProcessHandle is used, so the
+    // child's streams, whose closing can block, are not touched. This is best effort: descendants are
+    // listed only while the child is alive (once it is gone, its pid may name another process), so
+    // those it left behind earlier, or that start after the listing, are missed; if they cannot be
+    // listed (e.g., in a sandbox), the child is ended alone. An interrupt cuts the grace period short.
+    def terminateTree(root: ProcessHandle, graceMillis: Long): Unit = {
+      val hs = new java.util.ArrayList[ProcessHandle]
+      hs.add(root)
+      if (root.isAlive) try {
+        val ds = new java.util.ArrayList[ProcessHandle]
+        root.descendants().forEach(h => {
+          ds.add(h)
+          ()
+        })
+        if (root.isAlive) hs.addAll(ds)
+      } catch {
+        case _: Throwable =>
+      }
+      def each(f: ProcessHandle => Unit): Unit = hs.forEach(h => try f(h) catch {
+        case _: Throwable =>
+      })
+      each(h => {
+        h.destroy()
+        ()
+      })
+      val deadline = System.currentTimeMillis + graceMillis
+      try {
+        while (hs.stream.anyMatch(h => h.isAlive) && System.currentTimeMillis < deadline) Thread.sleep(10)
+      } catch {
+        case _: InterruptedException =>
+      }
+      each(h => if (h.isAlive) {
+        h.destroyForcibly()
+        ()
+      })
+    }
     def standardLib(): (Z, Z, String, String) = {
       val m = scala.collection.mutable.Map[Predef.String, Predef.String]()
       if (p.shouldAddEnv) {
@@ -1331,23 +1369,62 @@ object Os_Ext {
         }
         case _ => _root_.os.Inherit
       }
+      // os-lib's own JVM-exit hook (destroyOnExit) is registered before the launch and, when the launch
+      // fails, stays registered and tries the launch again at JVM exit; so the child is instead ended
+      // at JVM exit by a hook registered once it runs, and removed when Os.proc returns.
       val sp = _root_.os.proc(p.cmds.elements.map(_.value: _root_.os.Shellable)).
         spawn(cwd = _root_.os.Path(toIO(p.wd.value).getCanonicalPath),
           env = m.toMap, stdin = stdin, stdout = pOut, stderr = pErr,
-          mergeErrIntoOut = p.isErrAsOut, propagateEnv = false)
+          mergeErrIntoOut = p.isErrAsOut, propagateEnv = false, destroyOnExit = false)
+      val root = sp.wrapped.toHandle
+      val exitHook = new Thread(new Runnable {
+        def run(): Unit = terminateTree(root, 100)
+      }, "Os.proc exit")
+      try Runtime.getRuntime.addShutdownHook(exitHook) catch {
+        case _: IllegalStateException =>
+          // The JVM began exiting during the launch (no hook can be added once it has), so nothing
+          // would end the child at exit: it is ended now
+          terminateTree(root, 100)
+          val (_, _, o, e) = po.cancelled()
+          val msg = "Not run: the JVM is exiting"
+          return (Os.Proc.Result.Exception, -101, o, String(if (e.size == 0) msg else s"$e\n$msg"))
+      }
       try {
-        var term: Boolean = false
-        term = sp.join(if (p.timeoutInMillis > 0) p.timeoutInMillis.toLong else -1)
-        if (term) {
-          return po.result(Os.Proc.Result.Timeout, sp.exitCode())
+        // Waits for the child and for all of its output. With a timeout, the wait runs on a helper
+        // thread that is given up on (and interrupted) when the timeout passes: after a timeout,
+        // os-lib's join(timeout) still waits without a bound for its output readers, so a blocked line
+        // action, or a descendant holding a pipe open, would keep Os.proc waiting past its timeout.
+        var joiner: Thread = null
+        val done: Boolean = try {
+          if (p.timeoutInMillis > 0) {
+            joiner = new Thread(new Runnable {
+              def run(): Unit = try sp.join(-1) catch {
+                case _: Throwable =>
+              }
+            }, "Os.proc join")
+            joiner.setDaemon(true)
+            joiner.start()
+            joiner.join(p.timeoutInMillis.toLong)
+            !joiner.isAlive
+          } else {
+            sp.join(-1)
+            true
+          }
+        } catch {
+          case _: InterruptedException => false
         }
-      } catch {
-        case _: InterruptedException =>
+        if (done && !sp.isAlive()) {
+          return po.result(Os.Proc.Result.Normal, sp.exitCode())
+        }
+        // Timed out or interrupted
+        terminateTree(root, 500)
+        if (joiner != null) joiner.interrupt()
+        po.cancelled()
+      } finally {
+        try Runtime.getRuntime.removeShutdownHook(exitHook) catch {
+          case _: Throwable =>
+        }
       }
-      if (sp.isAlive()) {
-        sp.destroy(shutdownGracePeriod = 500, async = true)
-      }
-      po.cancelled()
     }
     def nuProcess(): (Z, Z, String, String) = {
       val commands = new java.util.ArrayList(p.cmds.elements.map(_.value).asJavaCollection)
@@ -1373,7 +1450,30 @@ object Os_Ext {
       val npb = new NuProcessBuilder(commands, m.asJava)
       npb.setCwd(toNIO(p.wd.value))
       val po = new ProcOutput(p)
+      // Whether the child was launched is decided from NuProcess's own lifecycle callbacks, not from
+      // isRunning after start: NuProcess 3.0.0's process factories return the process object even
+      // when the launch failed, and a fast child can exit (clearing isRunning on the event thread)
+      // before start's caller looks, which used to report a completed run as "Could not execute".
+      // onStart runs only once the child is spawned; onExit gets Int.MinValue when the launch failed.
+      // On Linux and macOS, NuProcess also reports a child's exit code 127 as Int.MinValue (it cannot
+      // tell it from a failed exec), so such a run is reported as not executed, with the output it
+      // wrote; on Windows, 127 is reported as is.
+      @volatile var started: Boolean = false
+      @volatile var launchFailed: Boolean = false
+      def couldNotExecute(): (Z, Z, String, String) = {
+        val (status, code, out, err) = po.result(Os.Proc.Result.Exception, -101)
+        val msg = s"Could not execute command: ${p.cmds.elements.mkString(" ")}"
+        (status, code, out, String(if (err.size == 0) msg else s"$err\n$msg"))
+      }
       npb.setProcessListener(new NuAbstractProcessHandler {
+        override def onStart(nuProcess: NuProcess): Unit = {
+          started = true
+        }
+
+        override def onExit(statusCode: scala.Int): Unit = {
+          launchFailed = statusCode == scala.Int.MinValue
+        }
+
         // Must not throw: NuProcess 3.0.0 then skips compacting the buffer, throws from its event
         // loop, and stops serving its processes, leaving waitFor waiting for good.
         def append(isOut: B, buffer: BB): Unit = try {
@@ -1385,26 +1485,34 @@ object Os_Ext {
           case t: Throwable => po.fail(t)
         }
 
+        // A closed callback can still carry the stream's last bytes, so it is collected too.
         override def onStderr(buffer: BB, closed: Boolean): Unit = {
-          if (!closed) append(F, buffer)
+          append(F, buffer)
         }
 
         override def onStdout(buffer: BB, closed: Boolean): Unit = {
-          if (!closed) append(T, buffer)
+          append(T, buffer)
         }
       })
       val np = npb.start()
-      if (np != null && np.isRunning) {
+      if (np != null && started && !launchFailed) {
         p.in match {
-          case Some(in) =>
-            np.writeStdin(BB.wrap(in.value.getBytes(SC.UTF_8)))
-            np.closeStdin(false)
+          case Some(in) if np.isRunning =>
+            try {
+              np.writeStdin(BB.wrap(in.value.getBytes(SC.UTF_8)))
+              np.closeStdin(false)
+            } catch {
+              case _: IllegalStateException => // stdin was closed by the child exiting; collect its result
+            }
           case _ =>
         }
         try {
           val exitCode = np.waitFor(if (p.timeoutInMillis > 0) p.timeoutInMillis.toLong else 0, TU.MILLISECONDS)
           if (exitCode != scala.Int.MinValue) {
             return po.result(Os.Proc.Result.Normal, exitCode)
+          }
+          if (launchFailed) {
+            return couldNotExecute()
           }
         } catch {
           case _: InterruptedException =>
@@ -1421,10 +1529,13 @@ object Os_Ext {
             case _: Throwable =>
           }
         po.cancelled()
-      } else (Os.Proc.Result.Exception, -101, "", s"Could not execute command: ${p.cmds.elements.mkString(" ")}")
+      } else couldNotExecute()
     }
     try {
       val useStandardLib = isNative || p.shouldUseStandardLib || (_osKind match {
+        // NuProcess 3.0.0 on macOS closes the child's pipes when it sees the child exit, without
+        // reading what is still in them, so a child's last output could be lost
+        case Os.Kind.Mac => T
         case Os.Kind.LinuxArm => T
         case Os.Kind.Unsupported => T
         case _ => F
