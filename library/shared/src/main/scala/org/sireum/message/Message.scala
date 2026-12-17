@@ -250,13 +250,19 @@ object Position {
 object DocInfo {
 
   @pure def createFromCis(uriOpt: Option[String], cis: ISZ[C]): DocInfo = {
-    var i = ops.StringOps.indexOfFrom(cis, '\n', 0)
-    var lineOffsets = ISZ[U32](u32"0")
-    while (0 <= i && i < cis.size) {
-      lineOffsets = lineOffsets :+ conversions.Z.toU32(i + 1)
-      i = ops.StringOps.indexOfFrom(cis, '\n', i + 1)
+    // the offset of each line's start: 0, then one after each '\n'; filled into a sequence of the right
+    // size, since appending to an ISZ copies it each time
+    var lines: Z = 1
+    for (c <- cis if c == '\n') {
+      lines = lines + 1
     }
-    return DocInfo(uriOpt, lineOffsets)
+    val lineOffsets = MSZ.create(lines, u32"0")
+    var k: Z = 1
+    for (i <- 0 until cis.size if cis(i) == '\n') {
+      lineOffsets(k) = conversions.Z.toU32(i + 1)
+      k = k + 1
+    }
+    return DocInfo(uriOpt, lineOffsets.toIS)
   }
 
   @pure def create(uriOpt: Option[String], input: String): DocInfo = {
