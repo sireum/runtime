@@ -64,16 +64,22 @@ object ParseTree {
       st"""$ruleName(
           |  ${(for (child <- children) yield child.toST, ",\n")}
           |)"""
+    /** From the first to the last child that has a position: a child can have none, such as a rule
+      * node that matched nothing. */
     @memoize def posOpt: Option[Position] = {
-      if (children.isEmpty) {
+      var lo = s32"0"
+      while (lo < children.sizeS32 && children.atS32(lo).posOpt.isEmpty) {
+        lo = lo + s32"1"
+      }
+      if (lo == children.sizeS32) {
         return None()
       }
-      (children.atS32(s32"0").posOpt, children.atS32(children.sizeS32 - s32"1").posOpt) match {
-        case (Some(pos1), Some(pos2)) => return Some(pos1.to(pos2))
-        case (Some(pos1), _) => return Some(pos1)
-        case (_, Some(pos2)) => return Some(pos2)
-        case (_, _) => return None()
+      var hi = children.sizeS32 - s32"1"
+      while (children.atS32(hi).posOpt.isEmpty) {
+        hi = hi - s32"1"
       }
+      val first = children.atS32(lo).posOpt.get
+      return if (lo == hi) Some(first) else Some(first.to(children.atS32(hi).posOpt.get))
     }
   }
 
